@@ -1,0 +1,68 @@
+name: Check UI Bugs (UI-01 & UI-02)
+
+on:
+  pull_request:
+    paths:
+      - "src/App.css"
+      - ".github/workflows/check-ui-bugs.yml"
+  workflow_dispatch:
+
+jobs:
+  check-css-bugs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Guard against already-fixed UI bugs (AutoCodeRover pre-check)
+        id: bug_check
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          import sys
+
+          css_path = Path("src/App.css")
+          if not css_path.exists():
+              print("ERROR: src/App.css not found.", file=sys.stderr)
+              sys.exit(1)
+
+          css = css_path.read_text(encoding="utf-8")
+
+          ui01_fixed = "max-width: 600px" in css and "margin: 0 auto" in css
+          ui02_fixed = "font-family: calibri" not in css and "color: #232f3e" in css
+
+          if ui01_fixed and ui02_fixed:
+              raise RuntimeError(
+                  "ERROR: The code is already fixed (UI-01 and UI-02 are already resolved in src/App.css)."
+              )
+          elif ui01_fixed:
+              raise RuntimeError("ERROR: The code is already fixed for UI-01.")
+          elif ui02_fixed:
+              raise RuntimeError("ERROR: The code is already fixed for UI-02.")
+
+          print("UI-01 and UI-02 are not yet marked fixed in src/App.css; safe for patch workflow.")
+          EOF
+
+      - name: Send Gmail alert if already fixed
+        if: failure() && steps.bug_check.outcome == 'failure'
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.GMAIL_USERNAME }}
+          password: ${{ secrets.GMAIL_APP_PASSWORD }}
+          subject: "Alert: UI-01 / UI-02 Already Fixed in online-shopping-frontend"
+          to: ggpavi12@gmail.com
+          from: "GitHub Actions <${{ secrets.GMAIL_USERNAME }}>"
+          body: |
+            The AutoCodeRover pre-check failed because the code is already fixed in src/App.css.
+
+            Repository: https://github.com/ggpavithra123/online-shopping-frontend
+            Workflow run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            Sheet: https://docs.google.com/spreadsheets/d/1M2ZSCPdNV--IpRCmkuq5wQE56eKJnIyExDuv-dpPTJM/edit
