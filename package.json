@@ -34,8 +34,8 @@
     "web-vitals": "^2.1.4"
   },
   "scripts": {
-   "start": "craco start",
-"build": "CI=false craco build",
+    "start": "craco start",
+    "build": "CI=false craco build",
     "test": "react-scripts test",
     "eject": "react-scripts eject"
   },
