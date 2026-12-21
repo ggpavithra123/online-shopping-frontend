@@ -1,0 +1,11 @@
+{
+  "repo": "ggpavithra123/online-shopping-frontend",
+  "targets": [
+    {
+      "bugId": "UI-15",
+      "file": "src/components/cart/Cart.js",
+      "problemStatement": "Checkout button remains enabled when cart quantity is 0.",
+      "stage": "localize -> patch -> verify"
+    }
+  ]
+}
