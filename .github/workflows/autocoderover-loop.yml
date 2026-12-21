@@ -34,38 +34,57 @@ jobs:
           EOF
           cat acr_payload.json
 
-      - name: Run AutoCodeRover pipeline
+      - name: Run AutoCodeRover and bug-fix generator
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_PATCH_MODEL: gpt-4o-mini
         run: |
           python3 - <<'PY'
           import json
           import subprocess
+          from pathlib import Path
 
-          with open("acr_payload.json", encoding="utf-8") as f:
+          repo_root = Path.cwd()
+          with open(repo_root / "acr_payload.json", encoding="utf-8") as f:
               payload = json.load(f)
 
           targets = payload.get("targets", [])
           if not targets:
               raise SystemExit("No targets found in client_payload.")
 
-          report = [f"# AutoCodeRover Patch Report ({payload.get('repo', '')})", ""]
+          default_branch = subprocess.run(
+              ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+              capture_output=True,
+              text=True,
+              check=True,
+          ).stdout.strip()
 
-          for target in targets:
+          report = [f"# AutoCodeRover Patch Report ({payload.get('repo', '')})", ""]
+          pushed_branches = []
+
+          for idx, target in enumerate(targets):
               bug_id = target["bugId"]
               target_file = target.get("file", "")
               problem = target.get("problemStatement", "")
               branch = f"fix/acr-{bug_id.lower()}"
 
-              subprocess.run(["git", "checkout", "-B", branch], check=True)
+              subprocess.run(["git", "checkout", "-B", branch, default_branch], check=True)
 
-              # Hook your AutoCodeRover CLI or Docker runner here:
-              # subprocess.run([
-              #     "auto-code-rover",
-              #     "--task-file", "acr_payload.json",
-              #     "--bug-id", bug_id,
-              #     "--output-dir", f"acr_out/{bug_id}",
-              # ], check=True)
+              target_json = Path(f"/tmp/acr_target_{idx}.json")
+              target_json.write_text(json.dumps(target), encoding="utf-8")
+
+              patch_res = subprocess.run(
+                  [
+                      "python3",
+                      "src/generate_bug_fix.py",
+                      "--target-file",
+                      str(target_json),
+                      "--repo-root",
+                      str(repo_root),
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
 
               verify = subprocess.run(
                   ["npm", "test", "--", "--watchAll=false"],
@@ -86,6 +105,7 @@ jobs:
                   f"## {bug_id} (`{target_file}`)",
                   f"- **Problem:** {problem}",
                   f"- **Branch:** `{branch}`",
+                  f"- **Patch script exit code:** `{patch_res.returncode}`",
                   f"- **Verify exit code:** `{verify.returncode}`",
                   f"- **Diff stat:**\n```\n{diff_stat}\n```",
                   "",
@@ -95,19 +115,22 @@ jobs:
               if has_changes:
                   subprocess.run(["git", "add", "-A"], check=True)
                   subprocess.run(
-                      ["git", "commit", "-m", f"fix({bug_id.lower()}): AutoCodeRover patch"],
+                      ["git", "commit", "-m", f"fix({bug_id.lower()}): automated patch"],
                       check=True,
                   )
                   subprocess.run(
                       ["git", "push", "-u", "origin", branch, "--force"],
                       check=True,
                   )
+                  pushed_branches.append((bug_id, branch))
 
-          with open("acr_summary.md", "w", encoding="utf-8") as f:
-              f.write("\n".join(report))
+          (repo_root / "acr_summary.md").write_text("\n".join(report), encoding="utf-8")
+          (repo_root / "pushed_branches.json").write_text(
+              json.dumps(pushed_branches), encoding="utf-8"
+          )
           PY
 
-      - name: Create PR and post summary
+      - name: Create PRs and post summaries
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -118,17 +141,25 @@ jobs:
 
           cat acr_summary.md
 
-          current_branch=$(git rev-parse --abbrev-ref HEAD)
+          if [ ! -f pushed_branches.json ]; then
+            exit 0
+          fi
+
           default_branch=$(git remote show origin | sed -n '/HEAD branch/s/.*: //p')
 
-          if [ "$current_branch" != "$default_branch" ] && git ls-remote --exit-code --heads origin "$current_branch" >/dev/null 2>&1; then
-            pr_url=$(gh pr list --head "$current_branch" --json url --jq '.[0].url // empty')
+          python3 - <<'PY' | while IFS=$'\t' read -r bug_id branch; do
+          import json
+          branches = json.loads(open("pushed_branches.json", encoding="utf-8").read())
+          for bug_id, branch in branches:
+              print(f"{bug_id}\t{branch}")
+          PY
+            pr_url=$(gh pr list --head "$branch" --json url --jq '.[0].url // empty')
             if [ -z "$pr_url" ]; then
               pr_url=$(gh pr create \
                 --base "$default_branch" \
-                --head "$current_branch" \
-                --title "AutoCodeRover patch (${current_branch})" \
+                --head "$branch" \
+                --title "fix(${bug_id,,}): automated patch" \
                 --body-file acr_summary.md)
             fi
             gh pr comment "$pr_url" --body-file acr_summary.md
-          fi
+          done
