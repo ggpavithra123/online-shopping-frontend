@@ -42,13 +42,42 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Save dispatch payload
-        id: payload
-        run: |
-          cat <<'EOF' > acr_payload.json
-          ${{ toJson(github.event.client_payload) }}
-          EOF
-          cat acr_payload.json
+      - - name: Save dispatch payload
+    id: payload
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      REPO_NAME: ${{ github.repository }}
+      CLIENT_PAYLOAD_JSON: ${{ toJson(github.event.client_payload) }}
+      INPUT_BUG_ID: ${{ inputs.bugId }}
+      INPUT_FILE: ${{ inputs.file }}
+      INPUT_PROBLEM: ${{ inputs.problemStatement }}
+    run: |
+      python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+
+      event_name = os.environ["EVENT_NAME"]
+      if event_name == "workflow_dispatch":
+          payload = {
+              "repo": os.environ["REPO_NAME"],
+              "targets": [
+                  {
+                      "bugId": os.environ.get("INPUT_BUG_ID") or "UI-15",
+                      "file": os.environ.get("INPUT_FILE") or "src/components/cart/Cart.js",
+                      "problemStatement": os.environ.get("INPUT_PROBLEM")
+                      or "Checkout button remains enabled when cart quantity is 0.",
+                      "stage": "localize -> patch -> verify",
+                  }
+              ],
+          }
+      else:
+          raw = os.environ.get("CLIENT_PAYLOAD_JSON", "").strip()
+          payload = json.loads(raw) if raw and raw != "null" else {}
+
+      Path("acr_payload.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+      print(Path("acr_payload.json").read_text(encoding="utf-8"))
+      PY
 
       - name: Run AutoCodeRover and bug-fix generator
         env:
