@@ -1,0 +1,124 @@
+name: AutoCodeRover Bug Patch Loop
+
+on:
+  repository_dispatch:
+    types: [autocoderover_bug]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  localize-patch-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Write dispatch payload
+        id: payload
+        run: |
+          cat <<'EOF' > acr_payload.json
+          ${{ toJson(github.event.client_payload) }}
+          EOF
+          cat acr_payload.json
+
+      - name: Run AutoCodeRover (localize -> patch -> verify)
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          with open("acr_payload.json") as f:
+              data = json.load(f)
+
+          targets = data.get("targets", [])
+          if not targets:
+              raise SystemExit("No targets found in client_payload.")
+
+          summary_lines = [f"# AutoCodeRover Patch Report ({data.get('repo', '')})", ""]
+
+          for t in targets:
+              bug_id = t["bugId"]
+              target_file = t.get("file", "")
+              problem = t.get("problemStatement", "")
+              branch = f"fix/acr-{bug_id.lower()}"
+
+              subprocess.run(["git", "checkout", "-B", branch], check=True)
+
+              # Replace this block with your AutoCodeRover CLI / Docker invocation
+              # Example hook:
+              # acr_cmd = [
+              #     "auto-code-rover",
+              #     "--task-file", "acr_payload.json",
+              #     "--bug-id", bug_id,
+              #     "--output-dir", f"acr_out/{bug_id}"
+              # ]
+              # subprocess.run(acr_cmd, check=True)
+
+              # Baseline verification (adjust test/build script to match package.json)
+              verify = subprocess.run(
+                  ["npm", "test", "--", "--watchAll=false"],
+                  capture_output=True,
+                  text=True
+              )
+
+              diff_stat = subprocess.run(
+                  ["git", "diff", "--stat"],
+                  capture_output=True,
+                  text=True
+              ).stdout.strip() or "No working-tree changes generated."
+
+              summary_lines.append(f"## {bug_id} (`{target_file}`)")
+              summary_lines.append(f"- **Problem:** {problem}")
+              summary_lines.append(f"- **Branch:** `{branch}`")
+              summary_lines.append(f"- **Verify exit code:** `{verify.returncode}`")
+              summary_lines.append(f"- **Diff stat:**\n```\n{diff_stat}\n```")
+
+              has_changes = subprocess.run(["git", "diff", "--quiet"]).returncode != 0
+              if has_changes:
+                  subprocess.run(["git", "add", "-A"], check=True)
+                  subprocess.run(
+                      ["git", "commit", "-m", f"fix({bug_id.lower()}): AutoCodeRover patch"],
+                      check=True
+                  )
+                  subprocess.run(["git", "push", "-u", "origin", branch, "--force"], check=True)
+
+          with open("acr_summary.md", "w") as f:
+              f.write("\n".join(summary_lines))
+          PY
+
+      - name: Open PR & post patch summary
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f acr_summary.md ]; then exit 0; fi
+          cat acr_summary.md
+
+          # If a fix branch was pushed, open/update a PR and comment the summary
+          BRANCH=$(git rev-parse --abbrev-ref HEAD)
+          DEFAULT_BRANCH=$(git remote show origin | sed -n '/HEAD branch/s/.*: //p')
+          if [ "$BRANCH" != "$DEFAULT_BRANCH" ] && git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            PR_URL=$(gh pr list --head "$BRANCH" --json url --jq '.[0].url // empty')
+            if [ -z "$PR_URL" ]; then
+              PR_URL=$(gh pr create \
+                --base "$DEFAULT_BRANCH" \
+                --head "$BRANCH" \
+                --title "AutoCodeRover patch for dispatch" \
+                --body-file acr_summary.md)
+            fi
+            gh pr comment "$PR_URL" --body-file acr_summary.md
+          fi
