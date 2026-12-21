@@ -3,7 +3,23 @@ name: AutoCodeRover Bug Patch Loop
 on:
   repository_dispatch:
     types: [autocoderover_bug]
-
+   workflow_dispatch:
+    inputs:
+      bugId:
+        description: Bug ID to patch
+        required: true
+        default: UI-15
+        type: string
+      file:
+        description: Target file path in the repo
+        required: true
+        default: src/components/cart/Cart.js
+        type: string
+      problemStatement:
+        description: Bug description
+        required: true
+        default: Checkout button remains enabled when cart quantity is 0.
+        type: string
 permissions:
   contents: write
   pull-requests: write
