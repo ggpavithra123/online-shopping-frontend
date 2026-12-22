@@ -1,0 +1,45 @@
+name: CIFuzz
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/utils/**'
+      - 'fuzz/**'
+      - 'infra/oss-fuzz/**'
+      - '.github/workflows/cifuzz.yml'
+
+permissions: {}
+
+jobs:
+  Fuzzing:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Fuzzers
+        id: build
+        uses: google/oss-fuzz/infra/cifuzz/actions/build_fuzzers@master
+        with:
+          oss-fuzz-project-name: 'online-shopping-frontend'
+          language: javascript
+          dry-run: true
+
+      - name: Run Fuzzers
+        uses: google/oss-fuzz/infra/cifuzz/actions/run_fuzzers@master
+        with:
+          oss-fuzz-project-name: 'online-shopping-frontend'
+          language: javascript
+          fuzz-seconds: 600
+          dry-run: true
+          output-sarif: true
+
+      - name: Upload Crash Artifacts
+        if: failure() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cifuzz-artifacts
+          path: ./out/artifacts

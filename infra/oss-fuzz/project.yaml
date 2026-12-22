@@ -1,0 +1,6 @@
+homepage: "https://github.com/ggpavithra123/online-shopping-frontend"
+language: javascript
+primary_contact: "ggpavi12@gmail.com"
+base_os_version: ubuntu-24-04
+sanitizers:
+  - address
