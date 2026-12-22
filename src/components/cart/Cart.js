@@ -24,7 +24,9 @@ export default function Cart() {
     }
 
 
-    return (
+    const totalQty = (cartItems || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  const isCartEmpty = !cartItems || cartItems.length === 0 || totalQty <= 0;
+  return (
         <Fragment>
             {items.length===0 ? 
                 <h2 className="mt-5">Your Cart is Empty</h2> :
@@ -82,7 +84,7 @@ export default function Cart() {
                                 <p>Est. total: <span className="order-summary-values">${items.reduce((acc, item)=>(acc + item.quantity * item.price), 0)}</span></p>
                 
                                 <hr />
-                                <button id="checkout_btn" onClick={checkoutHandler} className="btn btn-primary btn-block">Check out</button>
+                                <button id="checkout_btn" onClick={checkoutHandler} className="btn btn-primary btn-block" disabled={isCartEmpty} aria-disabled={isCartEmpty}>Check out</button>
                             </div>
                         </div>
                     </div>
