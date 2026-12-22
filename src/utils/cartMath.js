@@ -33,3 +33,5 @@ function parseQueryFilters(rawQuery) {
 }
 
 module.exports = { computeCartTotal, parseQueryFilters };
+
+// CIFuzz dry-run PR verification
